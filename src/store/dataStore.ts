@@ -1,14 +1,13 @@
-import { createSHA256 } from 'hash-wasm'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type { FileDescription } from '@/types/FileDescription'
 import type { FileProgress } from '@/types/FileProgress'
 import type { ReceiveFile } from '@/types/ReceiveFile'
 import type { SendFile } from '@/types/SendFile'
-import { computeBlobHash } from '@/utils/computeHash'
+import { computeBlobHash, computeFileHash } from '@/utils/computeHash'
 import {
-  clearAllTransfers,
   createTransferFile,
+  deleteTransferFile,
   getTransferFile,
   isOpfsSupported,
 } from '@/utils/opfsStorage'
@@ -54,6 +53,7 @@ export const useDataStore = defineStore('data', () => {
 
   const verifyFileIntegrity = async (
     fileId: string,
+    onProgress?: () => void,
   ): Promise<boolean | null> => {
     const file = filesToReceiveRef.value[fileId]
     if (!file?.hash) return null
@@ -62,18 +62,9 @@ export const useDataStore = defineStore('data', () => {
 
     if (isOpfsSupported()) {
       const opfsFile = await getTransferFile(fileId)
-      const hasher = await createSHA256()
-      const reader = opfsFile.stream().getReader()
-
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        hasher.update(value)
-      }
-
-      receivedHash = hasher.digest('hex')
+      receivedHash = await computeFileHash(opfsFile, onProgress)
     } else if (file.chunks) {
-      receivedHash = await computeBlobHash(file.chunks)
+      receivedHash = await computeBlobHash(file.chunks, onProgress)
     } else {
       return null
     }
@@ -83,8 +74,10 @@ export const useDataStore = defineStore('data', () => {
     return verified
   }
 
-  const setReceivedChunks = async (value: Blob | ArrayBuffer) => {
-    const fileId = recFileIdRef.value
+  const setReceivedChunks = async (
+    value: Blob | ArrayBuffer,
+    fileId = recFileIdRef.value,
+  ) => {
     if (!fileId) return
     const file = filesToReceiveRef.value[fileId]
     if (!file) return
@@ -115,6 +108,18 @@ export const useDataStore = defineStore('data', () => {
       await file.writable.close()
       file.writable = undefined
     }
+  }
+
+  const abortReceive = async (fileId: string) => {
+    const file = filesToReceiveRef.value[fileId]
+    if (!file) return
+    file.verified = false
+    if (file.writable) {
+      await file.writable.abort().catch(() => {})
+      file.writable = undefined
+    }
+    file.chunks = undefined
+    if (isOpfsSupported()) await deleteTransferFile(fileId)
   }
 
   const setFileToSend = (fileId: string, fileToSend: File) => {
@@ -173,11 +178,17 @@ export const useDataStore = defineStore('data', () => {
     // Close any open writable streams
     for (const file of Object.values(filesToReceiveRef.value)) {
       if (file.writable) {
-        try { await file.writable.close() } catch { /* ignore */ }
+        try {
+          await file.writable.close()
+        } catch {
+          /* ignore */
+        }
       }
     }
     if (isOpfsSupported()) {
-      await clearAllTransfers()
+      await Promise.all(
+        Object.keys(filesToReceiveRef.value).map(deleteTransferFile),
+      )
     }
     filesToReceiveRef.value = {}
     filesToSendRef.value = {}
@@ -206,6 +217,7 @@ export const useDataStore = defineStore('data', () => {
     setSendComplete,
     setFileHash,
     finalizeReceive,
+    abortReceive,
     verifyFileIntegrity,
     resetData,
   }

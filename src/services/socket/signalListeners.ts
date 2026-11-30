@@ -38,7 +38,9 @@ export default function setupSocketListeners(socket: Socket | null) {
         offer: RTCSessionDescriptionInit
         peerId: string
       }) => {
-        remoteId.value === '' && peerStore.setRemoteId(peerId)
+        if (remoteId.value && remoteId.value !== peerId) return
+        peerStore.setRemoteId(peerId)
+        peerStore.connectionPeerId = peerId
         handleConnectionOffer({ pc: pc.value, offer, socket, peerId })
       },
     )
@@ -46,28 +48,32 @@ export default function setupSocketListeners(socket: Socket | null) {
     socket.on(
       'get_answer',
       async ({
-        answer,
+        answer, peerId,
       }: {
+        peerId: string
         answer: RTCSessionDescriptionInit
       }) => {
+        if (peerId !== peerStore.connectionPeerId) return
         processAnswer(pc.value, answer)
       },
     )
 
     socket.on(
       'get_candidate',
-      ({ candidate }: { candidate: RTCIceCandidate }) => {
+      ({ candidate, peerId }: { candidate: RTCIceCandidate; peerId: string }) => {
+        if (peerId !== peerStore.connectionPeerId) return
         handleReceivedCandidate(pc.value, candidate)
       },
     )
 
     socket.on('get_id', ({ peerId }: { peerId: string }) => {
-      peerStore.setRemoteId(peerId)
+      if (!remoteId.value) peerStore.setRemoteId(peerId)
     })
 
     socket.on('peer_disconnected', ({ peerId }: { peerId: string }) => {
       if (peerId === peerStore.remoteId) {
         peerStore.resetPeerConnection()
+        peerStore.setRemoteId('')
         toastStore.addToast('Peer disconnected', 'warning')
       }
     })

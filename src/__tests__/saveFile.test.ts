@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDataStore } from '@/store/dataStore'
+import { computeBlobHash } from '@/utils/computeHash'
 import saveFile from '@/utils/saveFile'
 
 describe('saveFile', () => {
@@ -27,6 +28,9 @@ describe('saveFile', () => {
     })
 
     await store.setReceivedChunks(chunk)
+    store.setFileHash('file-1', await computeBlobHash([chunk]))
+    await store.finalizeReceive('file-1')
+    await store.verifyFileIntegrity('file-1')
 
     const createObjectURLSpy = vi
       .spyOn(window.URL, 'createObjectURL')

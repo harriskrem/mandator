@@ -9,11 +9,12 @@ export function useIceNegotiation() {
   const socketStore = useSocketStore()
   const toastStore = useToastStore()
 
-  const remoteId = computed(() => peerStore.remoteId)
+  const remoteId = computed(() => peerStore.connectionPeerId)
   const socket = computed(() => socketStore.getSocket)
 
   function attachListeners(pc: RTCPeerConnection) {
     pc.addEventListener('icecandidate', (ev) => {
+      if (pc !== peerStore.pc) return
       if (ev.candidate) {
         console.log(`[ICE] Candidate gathered: type=${ev.candidate.type} protocol=${ev.candidate.protocol} address=${ev.candidate.address}`)
       } else {
@@ -23,6 +24,7 @@ export function useIceNegotiation() {
     })
 
     pc.addEventListener('iceconnectionstatechange', () => {
+      if (pc !== peerStore.pc) return
       const state = pc.iceConnectionState
       switch (state) {
         case 'checking':

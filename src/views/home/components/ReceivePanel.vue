@@ -51,10 +51,6 @@ const getProgressPercent = (file: { progress: number; size: number }) => {
   return Math.round((file.progress / file.size) * 100)
 }
 
-const isComplete = (file: { progress: number; size: number }) => {
-  return file.progress > 0 && file.progress === file.size
-}
-
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -309,7 +305,7 @@ const getIntegrityStatus = (file: { verified?: boolean | null }) => {
             </p>
           </div>
           <div class="shrink-0 flex items-center gap-2">
-            <template v-if="!isComplete(receivingFile)">
+            <template v-if="receivingFile.verified == null">
               <pixel-progress-bar
                 :progress="getProgressPercent(receivingFile)"
                 color="magenta"
@@ -325,6 +321,7 @@ const getIntegrityStatus = (file: { verified?: boolean | null }) => {
               <Button
                 variant="icon"
                 size="sm"
+                v-if="receivingFile.verified"
                 :aria-label="`Download ${receivingFile.filename}`"
                 @click="$emit('saveFile', fileHash)"
               >

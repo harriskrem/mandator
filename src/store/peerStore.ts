@@ -15,6 +15,7 @@ export const usePeerStore = defineStore('peer', () => {
   )
   const selfId = ref<string>('')
   const foreignId = ref<string>('')
+  const connectionPeerId = ref('')
   const connectionStatus = ref<ConnectionStatus>('disconnected')
   const connectionError = ref<string | null>(null)
   const dataChannelStatus = ref<'closed' | 'open'>('closed')
@@ -29,6 +30,7 @@ export const usePeerStore = defineStore('peer', () => {
   }
 
   function setRemoteId(id: string) {
+    if (connectionPeerId.value && connectionPeerId.value !== id) resetPeerConnection()
     foreignId.value = id
   }
 
@@ -61,6 +63,7 @@ export const usePeerStore = defineStore('peer', () => {
   }
 
   function resetPeerConnection() {
+    connectionPeerId.value = ''
     peerConnection.value.close()
     peerConnection.value = new RTCPeerConnection(configuration)
     connectionStatus.value = 'disconnected'
@@ -74,6 +77,7 @@ export const usePeerStore = defineStore('peer', () => {
   }
 
   return {
+    connectionPeerId,
     clientId,
     setClientId,
     remoteId,

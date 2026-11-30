@@ -2,113 +2,99 @@ import { useDataStore } from '@/store/dataStore'
 import { useToastStore } from '@/store/toastStore'
 import type { FileDescription } from '@/types/FileDescription'
 
-export default function receiveChunk(
-  ev: RTCDataChannelEvent,
-  dataChannel: RTCDataChannel,
-) {
+export default function receiveChunk(ev: RTCDataChannelEvent) {
+  const dc = ev.channel
+  const dataStore = useDataStore()
+  const toastStore = useToastStore()
   let currentFileId: string | null = null
   let lastProgressTime = 0
-  const PROGRESS_THROTTLE_MS = 250
-
-  // Serialize async message handling to ensure OPFS writes complete in order
   let writeQueue = Promise.resolve()
 
-  ev.channel.onmessage = (event) => {
-    writeQueue = writeQueue.then(() => handleMessage(event))
+  async function fail(message: string) {
+    const id = currentFileId
+    if (!id) return
+    currentFileId = null
+    toastStore.addToast(message, 'error')
+    try {
+      if (dc.readyState === 'open')
+        dc.send(JSON.stringify({ type: 'failed', id, message }))
+    } catch {
+      // A simultaneous disconnect also ends the sender's confirmation wait.
+    }
+    await dataStore.abortReceive(id)
   }
 
   async function handleMessage(event: MessageEvent) {
-    const dataStore = useDataStore()
-    const toastStore = useToastStore()
-
     try {
-      if (typeof event.data === 'string') {
-        const data = JSON.parse(event.data)
-        await handleJsonMessage(data, dataStore, toastStore, dataChannel)
-      } else {
-        if (currentFileId) {
-          await dataStore.setReceivedChunks(event.data)
-          sendProgress(dataStore, dataChannel)
+      if (typeof event.data !== 'string') {
+        if (!currentFileId) return
+        await dataStore.setReceivedChunks(event.data, currentFileId)
+        const now = performance.now()
+        if (now - lastProgressTime >= 250 && dc.readyState === 'open') {
+          const progress = dataStore.filesToReceive[currentFileId]?.progress
+          dc.send(
+            JSON.stringify({ type: 'progress', id: currentFileId, progress }),
+          )
+          lastProgressTime = now
         }
+        return
       }
-    } catch (e) {
-      console.error('Error processing message:', e)
-    }
-  }
 
-  async function handleJsonMessage(
-    data: Record<string, unknown>,
-    dataStore: ReturnType<typeof useDataStore>,
-    toastStore: ReturnType<typeof useToastStore>,
-    dc: RTCDataChannel,
-  ) {
-    switch (data.type) {
-      case 'description': {
-        const fileDesc = data as unknown as FileDescription
-        await dataStore.setFileDescription(fileDesc)
-        currentFileId = fileDesc.id
+      const msg = JSON.parse(event.data)
+      if (msg.type === 'description') {
+        if (currentFileId) await fail('Previous file was interrupted')
+        currentFileId = msg.id
         lastProgressTime = 0
-        toastStore.addToast(`Receiving ${fileDesc.filename}`, 'info')
-        break
-      }
-      case 'complete': {
-        if (currentFileId === data.id) {
-          if (!currentFileId) break
-          // Store hash from complete message (streaming protocol)
-          if (data.hash) {
-            dataStore.setFileHash(currentFileId, data.hash as string)
+        await dataStore.setFileDescription(msg as FileDescription)
+        toastStore.addToast(`Receiving ${msg.filename}`, 'info')
+      } else if (
+        msg.type === 'complete' &&
+        currentFileId &&
+        msg.id === currentFileId
+      ) {
+        const id = currentFileId
+        const file = dataStore.filesToReceive[id]
+        if (!file || file.progress !== file.size)
+          throw new Error('Received file size mismatch')
+        if (msg.hash) dataStore.setFileHash(id, msg.hash)
+        await dataStore.finalizeReceive(id)
+        const reportVerification = () => {
+          const now = performance.now()
+          if (dc.readyState === 'open' && now - lastProgressTime >= 10_000) {
+            dc.send(JSON.stringify({ type: 'verifying', id }))
+            lastProgressTime = now
           }
-          await dataStore.finalizeReceive(currentFileId)
-          const receivedFile = dataStore?.filesToReceive[currentFileId]
-          if (receivedFile) {
-            sendProgressMsg(dc, currentFileId, receivedFile.progress)
-            toastStore.addToast(`${receivedFile.filename} received`, 'success')
-            dataStore.verifyFileIntegrity(currentFileId).then((result) => {
-              if (result === true) {
-                toastStore.addToast('SHA256 verified', 'success')
-              } else if (result === false) {
-                toastStore.addToast('SHA256 mismatch — file may be corrupted', 'error')
-              }
-            })
-          }
-          currentFileId = null
         }
-        break
+        if (!(await dataStore.verifyFileIntegrity(id, reportVerification)))
+          throw new Error('SHA-256 verification failed')
+        currentFileId = null
+        toastStore.addToast(`${file.filename} received and verified`, 'success')
+        if (dc.readyState === 'open') {
+          dc.send(
+            JSON.stringify({
+              type: 'verified',
+              id,
+              hash: file.hash,
+              size: file.size,
+            }),
+          )
+        }
       }
-      case 'progress': {
-        dataStore.setDataSentProgress({
-          id: data.id as string,
-          progress: data.progress as number,
-        })
-        break
-      }
+    } catch (error) {
+      await fail(
+        error instanceof Error
+          ? error.message
+          : 'Receiver could not store the file',
+      )
     }
   }
 
-  function sendProgress(
-    dataStore: ReturnType<typeof useDataStore>,
-    dc: RTCDataChannel,
-  ) {
-    if (!currentFileId) return
-    const now = performance.now()
-    if (now - lastProgressTime < PROGRESS_THROTTLE_MS) return
-    lastProgressTime = now
-    const receivedFile = dataStore.filesToReceive[currentFileId]
-    if (receivedFile) {
-      sendProgressMsg(dc, currentFileId, receivedFile.progress)
-    }
+  dc.onmessage = (event) => {
+    writeQueue = writeQueue.then(() => handleMessage(event))
   }
-
-  function sendProgressMsg(
-    dc: RTCDataChannel,
-    id: string,
-    progress: number,
-  ) {
-    const msg = { type: 'progress', id, progress }
-    try {
-      dc.send(JSON.stringify(msg))
-    } catch {
-      // Progress is non-critical — don't let send failures kill the transfer
-    }
-  }
+  dc.addEventListener('close', () => {
+    writeQueue = writeQueue.then(() =>
+      fail('Data channel closed during transfer'),
+    )
+  })
 }

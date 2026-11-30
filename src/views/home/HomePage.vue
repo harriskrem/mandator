@@ -17,31 +17,27 @@ const peerStore = usePeerStore()
 const dataStore = useDataStore()
 const toastStore = useToastStore()
 
-const { handleSend } = useWebRTC()
+const { handleSend, sending } = useWebRTC()
 
 const clientId = computed(() => peerStore.clientId)
 const remoteId = computed(() => peerStore.remoteId)
 const connectionStatus = computed(() => peerStore.connectionStatus)
-const dataChannelStatus = computed(() => peerStore.dataChannelStatus)
 
 const activeTab = ref<'send' | 'receive'>('send')
 const tabSwitchDirection = ref<1 | -1>(1)
 
-const hasFiles = computed(() => Object.keys(dataStore.filesToSend).length > 0)
+const hasFiles = computed(() => Object.values(dataStore.filesToSend).some(file => !file.sent))
 
 const canSend = computed(() => {
-  if (!remoteId.value || !hasFiles.value) return false
+  if (sending.value || !remoteId.value || !hasFiles.value) return false
   // Allow initiating connection when disconnected/failed
   if (
     connectionStatus.value === 'disconnected' ||
     connectionStatus.value === 'failed'
   )
     return true
-  // Allow sending when fully connected with open data channel
-  if (
-    connectionStatus.value === 'connected' &&
-    dataChannelStatus.value === 'open'
-  )
+  // A closed channel on an established peer can be reopened by reconnecting.
+  if (connectionStatus.value === 'connected')
     return true
   return false
 })
@@ -89,16 +85,8 @@ onMounted(() => {
     setActiveTab('send')
 
     // Wait for socket connection, then auto-send offer
-    const stop = watch(
-      clientId,
-      (id) => {
-        if (id) {
-          handleSend()
-          stop()
-        }
-      },
-      { immediate: true },
-    )
+    if (clientId.value) handleSend()
+    else watch(clientId, () => handleSend(), { once: true })
   }
 })
 </script>

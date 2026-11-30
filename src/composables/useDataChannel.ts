@@ -8,9 +8,12 @@ export function useDataChannel() {
   function createChannel(pc: RTCPeerConnection) {
     const dc = pc.createDataChannel(DATA_CHANNEL_LABEL, DATA_CHANNEL_CONFIG)
     dc.binaryType = 'arraybuffer'
-    dc.addEventListener('open', () => peerStore.setDataChannelStatus('open'))
-    dc.addEventListener('close', () => peerStore.setDataChannelStatus('closed'))
-    dc.addEventListener('error', () => peerStore.setDataChannelStatus('closed'))
+    function updateStatus(status: 'open' | 'closed') {
+      if (peerStore.pc === pc) peerStore.setDataChannelStatus(status)
+    }
+    dc.addEventListener('open', () => updateStatus('open'))
+    dc.addEventListener('close', () => updateStatus('closed'))
+    dc.addEventListener('error', () => updateStatus('closed'))
     return dc
   }
 

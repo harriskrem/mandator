@@ -11,6 +11,8 @@ export default async function saveFile(fileId: string) {
     return
   }
 
+  if (fileToSave.verified !== true) return
+
   let blob: Blob
 
   if (isOpfsSupported()) {

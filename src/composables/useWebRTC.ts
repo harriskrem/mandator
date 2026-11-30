@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 import { sendOffer } from '@/services/webrtc'
 import { usePeerStore } from '@/store/peerStore'
 import { useSocketStore } from '@/store/socketStore'
@@ -18,7 +18,7 @@ export function useWebRTC() {
 
   useIceNegotiation()
   const { dataChannel } = useDataChannel()
-  const { filesToSend, sendFiles } = useFileTransfer(dataChannel)
+  const { filesToSend, sending, sendFiles } = useFileTransfer(dataChannel)
 
   function checkPeer(peerId: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -36,30 +36,63 @@ export function useWebRTC() {
   }
 
   const handleSend = async () => {
-    const iceState = pc.value.iceConnectionState
-
-    // Reset stale connections
+    const peerId = remoteId.value
+    if (!peerId || sending.value) return
+    const state = pc.value.iceConnectionState
     if (
-      iceState === 'failed' ||
-      iceState === 'closed' ||
-      iceState === 'disconnected'
+      ['closed', 'failed', 'disconnected'].includes(state) ||
+      (peerStore.connectionPeerId && dataChannel.value.readyState === 'closed')
     ) {
       peerStore.resetPeerConnection()
     }
 
-    if (pc.value.iceConnectionState === 'new') {
-      // Check if peer is online before sending offer
-      const peerOnline = await checkPeer(remoteId.value)
-      if (!peerOnline) {
-        peerStore.setConnectionError('Peer is not online')
-        toastStore.addToast('Peer is not online', 'error')
-        return
-      }
-      sendOffer(pc.value, socket.value, remoteId)
-    } else if (pc.value.iceConnectionState === 'connected') {
-      if (dataChannel.value.readyState === 'open') {
-        sendFiles()
-      }
+    // Let the data-channel watcher install the channel for a replacement connection.
+    await nextTick()
+    if (remoteId.value !== peerId) return
+    const connection = pc.value
+    const dc = dataChannel.value
+    if (peerStore.connectionPeerId === peerId && dc.readyState === 'open') {
+      await sendFiles(connection, dc, peerId)
+      return
+    }
+    if (
+      peerStore.connectionPeerId === peerId &&
+      dc.readyState === 'connecting'
+    ) {
+      dc.addEventListener('open', () => sendFiles(connection, dc, peerId), {
+        once: true,
+      })
+      return
+    }
+    if (peerStore.connectionStatus === 'connecting') return
+    peerStore.connectionPeerId = peerId
+    peerStore.setConnectionStatus('connecting')
+    try {
+      const online = await checkPeer(peerId)
+      if (connection !== pc.value || peerId !== remoteId.value) return
+      if (!online) throw new Error('Peer is not online')
+      const timeout = setTimeout(() => {
+        if (connection !== pc.value || dc.readyState === 'open') return
+        peerStore.resetPeerConnection()
+        peerStore.setConnectionError('Peer connection timed out')
+        toastStore.addToast('Peer connection timed out', 'error')
+      }, 60_000)
+      dc.addEventListener(
+        'open',
+        () => {
+          clearTimeout(timeout)
+          sendFiles(connection, dc, peerId)
+        },
+        { once: true },
+      )
+      await sendOffer(connection, socket.value, peerId)
+    } catch (error) {
+      if (connection !== pc.value) return
+      const message =
+        error instanceof Error ? error.message : 'Could not connect to peer'
+      peerStore.resetPeerConnection()
+      peerStore.setConnectionError(message)
+      toastStore.addToast(message, 'error')
     }
   }
 
@@ -68,6 +101,7 @@ export function useWebRTC() {
     remoteId,
     socket,
     filesToSend,
+    sending,
     dataChannel,
     handleSend,
   }
