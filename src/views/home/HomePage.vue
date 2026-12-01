@@ -11,6 +11,7 @@ import { useToastStore } from '@/store/toastStore'
 import saveFile from '@/utils/saveFile'
 import ReceivePanel from './components/ReceivePanel.vue'
 import SendPanel from './components/SendPanel.vue'
+import TransferGuide from './components/TransferGuide.vue'
 
 const route = useRoute()
 const peerStore = usePeerStore()
@@ -24,6 +25,8 @@ const remoteId = computed(() => peerStore.remoteId)
 const connectionStatus = computed(() => peerStore.connectionStatus)
 
 const activeTab = ref<'send' | 'receive'>('send')
+const sendTab = ref<HTMLButtonElement | null>(null)
+const receiveTab = ref<HTMLButtonElement | null>(null)
 const tabSwitchDirection = ref<1 | -1>(1)
 
 const hasFiles = computed(() => Object.values(dataStore.filesToSend).some(file => !file.sent))
@@ -46,6 +49,12 @@ const setActiveTab = (tab: 'send' | 'receive') => {
   if (tab === activeTab.value) return
   tabSwitchDirection.value = tab === 'receive' ? 1 : -1
   activeTab.value = tab
+}
+
+const chooseGuideRole = (role: 'send' | 'receive') => {
+  setActiveTab(role)
+  const tab = role === 'send' ? sendTab.value : receiveTab.value
+  tab?.focus()
 }
 
 const onCameraDetect = (detectedCode: { rawValue: string }[]) => {
@@ -116,7 +125,9 @@ onMounted(() => {
         <div class="w-full lg:w-7/12">
           <div class="border border-border bg-card/40 backdrop-blur-sm overflow-hidden glow-cyan">
             <!-- Terminal title bar -->
-            <terminal-title-bar title="~/mandator/transfer" />
+            <terminal-title-bar title="~/mandator/transfer">
+              <transfer-guide :show-on-first-visit="!route.params.peerId" @choose="chooseGuideRole" />
+            </terminal-title-bar>
 
             <!-- Tab bar -->
             <div class="relative flex border-b border-border bg-secondary/20">
@@ -130,6 +141,8 @@ onMounted(() => {
                 aria-hidden="true"
               />
               <button
+                ref="sendTab"
+                :aria-pressed="activeTab === 'send'"
                 type="button"
                 class="flex-1 h-10 border-b border-transparent flex items-center justify-center text-xs uppercase tracking-widest transition-colors duration-200 motion-reduce:transition-none"
                 :class="
@@ -143,6 +156,8 @@ onMounted(() => {
               </button>
               <div class="w-px bg-border" />
               <button
+                ref="receiveTab"
+                :aria-pressed="activeTab === 'receive'"
                 type="button"
                 class="flex-1 h-10 border-b border-transparent flex items-center justify-center text-xs uppercase tracking-widest transition-colors duration-200 motion-reduce:transition-none"
                 :class="

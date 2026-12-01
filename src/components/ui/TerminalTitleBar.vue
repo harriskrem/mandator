@@ -14,5 +14,6 @@ defineProps<{
     <span class="text-[0.625rem] text-muted-foreground/60 uppercase tracking-wider">
       {{ title }}
     </span>
+    <slot />
   </div>
 </template>
